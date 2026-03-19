@@ -1,156 +1,159 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
+import { stripe, PRICE_ID_TO_TIER } from "@/lib/stripe";
 import { createClient } from "@/lib/supabase/server";
-import type { TenantRow, SubscriptionTier } from "@/types/database";
+import type { SubscriptionTier } from "@/types/database";
 
-// 💳 Stripe Webhook Handler — the midnight postman who knocks with money news
-// CRITICAL: Stripe test mode ONLY — real money must NEVER flow through this system
-// Technical: webhook signature verification → event routing → Supabase tenant updates
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-  apiVersion: "2025-02-24.acacia",
-});
-
-// Map Stripe price IDs to CapeConnect subscription tiers
-// These are PLACEHOLDER test-mode price IDs — replace after Stripe product creation
-const PRICE_ID_TO_TIER: Record<string, SubscriptionTier> = {
-  [process.env.STRIPE_PRICE_STARTER    ?? "price_starter_placeholder"]: "starter",
-  [process.env.STRIPE_PRICE_PRO        ?? "price_pro_placeholder"]:     "pro",
-  [process.env.STRIPE_PRICE_ENTERPRISE ?? "price_enterprise_placeholder"]: "enterprise",
-};
+// 🔔 Stripe Webhook — the midnight courier who brings news of money
+// ⚠️  TEST MODE ONLY — livemode guard blocks any live events
+// Technical: HMAC signature verification → event routing → Supabase tenant sync.
+//            Always returns 200 so Stripe doesn't retry successfully processed events.
 
 export async function POST(req: NextRequest) {
   const body      = await req.text();
   const signature = req.headers.get("stripe-signature");
 
   if (!signature) {
-    console.warn("[stripe/webhook] Missing stripe-signature header");
-    return NextResponse.json({ error: "Missing signature" }, { status: 400 });
+    return NextResponse.json({ error: "Missing stripe-signature" }, { status: 400 });
   }
 
-  // ── 1. Verify webhook authenticity ────────────────────────────
   let event: Stripe.Event;
   try {
-    event = stripe.webhooks.constructEvent(
-      body,
-      signature,
-      process.env.STRIPE_WEBHOOK_SECRET!
-    );
+    event = stripe.webhooks.constructEvent(body, signature, process.env.STRIPE_WEBHOOK_SECRET!);
   } catch (err) {
     console.error("[stripe/webhook] Signature verification failed:", err);
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
+  // ⚠️ Hard guard — never process live-mode events in this codebase
+  if (event.livemode) {
+    console.error("[stripe/webhook] LIVE MODE EVENT BLOCKED — test mode only!");
+    return NextResponse.json({ error: "Live mode not permitted" }, { status: 403 });
+  }
+
   const supabase = await createClient();
 
-  // ── 2. Route events ───────────────────────────────────────────
   try {
     switch (event.type) {
 
-      // ── Customer subscription created / updated ──────────────
+      // ── Checkout session completed ───────────────────────────
+      case "checkout.session.completed": {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const orgId   = session.metadata?.org_id;
+        const tier    = session.metadata?.tier as SubscriptionTier | undefined;
+
+        if (orgId && session.customer) {
+          await supabase.from("tenants").update({
+            stripe_customer_id: session.customer as string,
+            ...(tier ? { subscription_tier: tier } : {}),
+            updated_at: new Date().toISOString(),
+          }).eq("org_id", orgId);
+
+          try {
+            await supabase.from("audit_log").insert({
+              action:     "checkout.session.completed",
+              table_name: "tenants",
+              metadata:   { session_id: session.id, tier, customer: session.customer },
+            });
+          } catch { /* audit log failure is non-fatal */ }
+        }
+        break;
+      }
+
+      // ── Subscription created / updated ───────────────────────
       case "customer.subscription.created":
       case "customer.subscription.updated": {
-        const sub = event.data.object as Stripe.Subscription;
+        const sub     = event.data.object as Stripe.Subscription;
         const priceId = sub.items.data[0]?.price.id;
-        const tier: SubscriptionTier = PRICE_ID_TO_TIER[priceId] ?? "free";
+        const tier    = (PRICE_ID_TO_TIER[priceId] ?? "free") as SubscriptionTier;
 
-        const { error } = await supabase
-          .from("tenants")
-          .update({
-            subscription_tier:       tier,
-            stripe_subscription_id:  sub.id,
-            updated_at:              new Date().toISOString(),
-          })
-          .eq("stripe_customer_id", sub.customer as string);
+        await supabase.from("tenants").update({
+          subscription_tier:      tier,
+          stripe_subscription_id: sub.id,
+          updated_at:             new Date().toISOString(),
+        }).eq("stripe_customer_id", sub.customer as string);
 
-        if (error) console.error("[stripe/webhook] tenant update error:", error);
+        // Log subscription event — non-fatal if table not ready
+        try {
+          await supabase.from("subscription_events").insert({
+            stripe_customer_id:     sub.customer as string,
+            stripe_subscription_id: sub.id,
+            event_type:             event.type,
+            tier,
+            price_id:               priceId,
+          });
+        } catch { /* non-fatal */ }
         break;
       }
 
-      // ── Subscription cancelled / unpaid ─────────────────────
+      // ── Subscription cancelled ────────────────────────────────
       case "customer.subscription.deleted": {
         const sub = event.data.object as Stripe.Subscription;
-        const { error } = await supabase
-          .from("tenants")
-          .update({
-            subscription_tier:      "free",
-            stripe_subscription_id: null,
-            updated_at:             new Date().toISOString(),
-          })
-          .eq("stripe_customer_id", sub.customer as string);
-
-        if (error) console.error("[stripe/webhook] tenant downgrade error:", error);
+        await supabase.from("tenants").update({
+          subscription_tier:      "free",
+          stripe_subscription_id: null,
+          updated_at:             new Date().toISOString(),
+        }).eq("stripe_customer_id", sub.customer as string);
         break;
       }
 
-      // ── Payment intent succeeded (booking payment) ───────────
+      // ── Invoice payment succeeded ─────────────────────────────
+      case "invoice.payment_succeeded": {
+        const invoice = event.data.object as Stripe.Invoice;
+        const priceId = invoice.lines?.data?.[0]?.price?.id;
+        if (!priceId || !invoice.customer) break;
+
+        const tier = (PRICE_ID_TO_TIER[priceId] ?? "free") as SubscriptionTier;
+        await supabase.from("tenants").update({
+          subscription_tier: tier,
+          updated_at:        new Date().toISOString(),
+        }).eq("stripe_customer_id", invoice.customer as string);
+        break;
+      }
+
+      // ── Invoice payment failed (log, don't immediately downgrade) ─
+      case "invoice.payment_failed": {
+        const invoice = event.data.object as Stripe.Invoice;
+        if (!invoice.customer) break;
+        try {
+          await supabase.from("audit_log").insert({
+            action:     "invoice.payment_failed",
+            table_name: "tenants",
+            metadata:   { customer: invoice.customer, invoice_id: invoice.id },
+          });
+        } catch { /* non-fatal */ }
+        break;
+      }
+
+      // ── Booking payment intent succeeded ──────────────────────
       case "payment_intent.succeeded": {
         const pi = event.data.object as Stripe.PaymentIntent;
         const bookingId = pi.metadata?.booking_id;
         if (!bookingId) break;
-
-        const { error } = await supabase
-          .from("bookings")
-          .update({
-            status:                  "confirmed",
-            stripe_payment_intent_id: pi.id,
-            updated_at:              new Date().toISOString(),
-          })
-          .eq("id", bookingId);
-
-        if (error) console.error("[stripe/webhook] booking confirm error:", error);
+        await supabase.from("bookings").update({
+          status:                   "confirmed",
+          stripe_payment_intent_id: pi.id,
+          updated_at:               new Date().toISOString(),
+        }).eq("id", bookingId);
         break;
       }
 
-      // ── Payment intent failed ────────────────────────────────
       case "payment_intent.payment_failed": {
         const pi = event.data.object as Stripe.PaymentIntent;
         const bookingId = pi.metadata?.booking_id;
         if (!bookingId) break;
-
-        const { error } = await supabase
-          .from("bookings")
-          .update({
-            status:     "cancelled",
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", bookingId)
-          .eq("status", "pending");
-
-        if (error) console.error("[stripe/webhook] booking cancel error:", error);
-        break;
-      }
-
-      // ── Checkout session completed (onboarding) ──────────────
-      case "checkout.session.completed": {
-        const session = event.data.object as Stripe.Checkout.Session;
-        const orgId   = session.metadata?.org_id;
-        if (!orgId || !session.customer) break;
-
-        const { error } = await supabase
-          .from("tenants")
-          .update({
-            stripe_customer_id: session.customer as string,
-            updated_at:         new Date().toISOString(),
-          })
-          .eq("org_id", orgId);
-
-        if (error) console.error("[stripe/webhook] customer link error:", error);
+        await supabase.from("bookings").update({
+          status: "cancelled", updated_at: new Date().toISOString(),
+        }).eq("id", bookingId).eq("status", "pending");
         break;
       }
 
       default:
-        // Log unhandled events for future routing decisions
-        console.log(`[stripe/webhook] Unhandled event: ${event.type}`);
+        console.log(`[stripe/webhook] Unhandled: ${event.type}`);
     }
   } catch (err) {
-    console.error("[stripe/webhook] Event processing error:", err);
-    // Still return 200 — Stripe retries on non-2xx; we log, not re-throw
+    console.error("[stripe/webhook] Processing error:", err);
   }
 
-  // Always return 200 so Stripe doesn't retry successfully processed events
   return NextResponse.json({ received: true });
 }
-
-// Disable body parsing — Stripe needs the raw body for signature verification
-export const config = { api: { bodyParser: false } };
