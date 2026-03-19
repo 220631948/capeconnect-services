@@ -100,7 +100,10 @@ export async function POST(req: NextRequest) {
       // ── Invoice payment succeeded ─────────────────────────────
       case "invoice.payment_succeeded": {
         const invoice = event.data.object as Stripe.Invoice;
-        const priceId = invoice.lines?.data?.[0]?.price?.id;
+        // Stripe SDK v20: pricing.price_details.price (nested path)
+        const lineItem = invoice.lines?.data?.[0];
+        const priceRef = lineItem?.pricing?.price_details?.price;
+        const priceId = typeof priceRef === "string" ? priceRef : priceRef?.id;
         if (!priceId || !invoice.customer) break;
 
         const tier = (PRICE_ID_TO_TIER[priceId] ?? "free") as SubscriptionTier;

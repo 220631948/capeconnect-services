@@ -3,7 +3,7 @@ import Stripe from "stripe";
 // ⚠️ STRIPE TEST MODE — SACRED RULE — NEVER replace with live keys
 // livemode: false enforced. All products created 2026-03-19 in test mode.
 export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-  apiVersion: "2025-02-24.acacia",
+  apiVersion: "2026-02-25.clover",
 });
 
 // ── Verified Stripe Test Product & Price IDs ──────────────────────
