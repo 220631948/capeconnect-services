@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import React from "react";
 import Link from "next/link";
 import { CheckCircle2, Zap, Star, Building2, ChevronRight } from "lucide-react";

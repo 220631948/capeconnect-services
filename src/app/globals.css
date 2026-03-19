@@ -12,13 +12,13 @@
     --card-foreground: 215 100% 20%;
     --popover: 0 0% 100%;
     --popover-foreground: 215 100% 20%;
-    --primary: 215 100% 20%;      /* cc-blue #003366 */
+    --primary: 215 100% 20%;
     --primary-foreground: 30 67% 88%;
-    --secondary: 19 100% 60%;     /* cc-orange #FF6B35 */
+    --secondary: 19 100% 60%;
     --secondary-foreground: 0 0% 100%;
     --muted: 30 50% 92%;
     --muted-foreground: 215 30% 40%;
-    --accent: 141 51% 36%;        /* cc-green #2D8A4E */
+    --accent: 141 51% 36%;
     --accent-foreground: 0 0% 100%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
@@ -33,32 +33,64 @@
     --foreground: 30 60% 90%;
     --primary: 19 100% 60%;
     --primary-foreground: 215 100% 10%;
+    --border: 215 30% 20%;
   }
 }
 
 @layer base {
-  * { @apply border-border; }
+  * {
+    border-color: hsl(var(--border));
+  }
   body {
-    @apply bg-background text-foreground font-body antialiased;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: 'DM Sans', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     font-feature-settings: "rlig" 1, "calt" 1;
   }
-  h1, h2, h3 { @apply font-display; }
+  h1, h2, h3 {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
 }
 
 @layer utilities {
   .text-balance { text-wrap: balance; }
+
   .gradient-hero {
     background: linear-gradient(135deg, #003366 0%, #00509E 50%, #003366 100%);
   }
+
   .gradient-orange {
     background: linear-gradient(135deg, #FF6B35 0%, #FF8C5A 100%);
   }
+
   .glass {
     backdrop-filter: blur(12px);
-    background: rgba(255,255,255,0.08);
-    border: 1px solid rgba(255,255,255,0.15);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
   }
+
   .shadow-cc {
     box-shadow: 0 4px 24px rgba(0, 51, 102, 0.15);
   }
+
+  .font-body {
+    font-family: 'DM Sans', system-ui, sans-serif;
+  }
+
+  .font-display {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
 }
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(-20px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.animate-fade-up  { animation: fade-up  0.6s ease-out both; }
+.animate-slide-in { animation: slide-in 0.4s ease-out both; }
