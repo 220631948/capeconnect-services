@@ -1,0 +1,64 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 215 100% 20%;
+    --card: 0 0% 100%;
+    --card-foreground: 215 100% 20%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 215 100% 20%;
+    --primary: 215 100% 20%;      /* cc-blue #003366 */
+    --primary-foreground: 30 67% 88%;
+    --secondary: 19 100% 60%;     /* cc-orange #FF6B35 */
+    --secondary-foreground: 0 0% 100%;
+    --muted: 30 50% 92%;
+    --muted-foreground: 215 30% 40%;
+    --accent: 141 51% 36%;        /* cc-green #2D8A4E */
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 30 30% 85%;
+    --input: 30 30% 85%;
+    --ring: 215 100% 20%;
+    --radius: 0.75rem;
+    --cc-sand: 30 60% 90%;
+  }
+  .dark {
+    --background: 215 100% 8%;
+    --foreground: 30 60% 90%;
+    --primary: 19 100% 60%;
+    --primary-foreground: 215 100% 10%;
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  body {
+    @apply bg-background text-foreground font-body antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+  h1, h2, h3 { @apply font-display; }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+  .gradient-hero {
+    background: linear-gradient(135deg, #003366 0%, #00509E 50%, #003366 100%);
+  }
+  .gradient-orange {
+    background: linear-gradient(135deg, #FF6B35 0%, #FF8C5A 100%);
+  }
+  .glass {
+    backdrop-filter: blur(12px);
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.15);
+  }
+  .shadow-cc {
+    box-shadow: 0 4px 24px rgba(0, 51, 102, 0.15);
+  }
+}
